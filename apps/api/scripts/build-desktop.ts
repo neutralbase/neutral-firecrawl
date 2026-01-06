@@ -362,6 +362,69 @@ endlocal
     fs.writeFileSync(batPath, batScript);
     success("Created start.bat");
   }
+
+  // Create Unix stop script
+  if (!isWindows) {
+    const stopScript = `#!/bin/bash
+
+# Firecrawl Stop Script
+# Kills all Firecrawl processes and optionally stops Docker containers
+
+SCRIPT_DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
+
+echo "Stopping Firecrawl..."
+
+# Kill any bun processes running from this directory
+pkill -f "$SCRIPT_DIR" 2>/dev/null || true
+
+# Also kill by common process patterns
+pkill -f "bun-harness" 2>/dev/null || true
+pkill -f "nuq-worker" 2>/dev/null || true
+pkill -f "queue-worker" 2>/dev/null || true
+pkill -f "extract-worker" 2>/dev/null || true
+
+# Stop Docker containers if requested
+if [ "$1" = "--docker" ] || [ "$1" = "-d" ]; then
+    echo "Stopping Docker containers..."
+    docker stop firecrawl-postgres firecrawl-rabbitmq 2>/dev/null || true
+    docker rm firecrawl-postgres firecrawl-rabbitmq 2>/dev/null || true
+    echo "Docker containers stopped"
+fi
+
+echo "Firecrawl stopped"
+`;
+
+    const stopPath = path.join(destDir, "stop.sh");
+    fs.writeFileSync(stopPath, stopScript);
+    fs.chmodSync(stopPath, 0o755);
+    success("Created stop.sh");
+  }
+
+  // Create Windows stop script
+  if (isWindows || !isWindows) {
+    const stopBatScript = `@echo off
+
+REM Firecrawl Stop Script for Windows
+echo Stopping Firecrawl...
+
+REM Kill bun processes
+taskkill /F /IM bun.exe 2>nul
+
+REM Stop Docker containers if --docker flag is passed
+if "%1"=="--docker" (
+    echo Stopping Docker containers...
+    docker stop firecrawl-postgres firecrawl-rabbitmq 2>nul
+    docker rm firecrawl-postgres firecrawl-rabbitmq 2>nul
+    echo Docker containers stopped
+)
+
+echo Firecrawl stopped
+`;
+
+    const stopBatPath = path.join(destDir, "stop.bat");
+    fs.writeFileSync(stopBatPath, stopBatScript);
+    success("Created stop.bat");
+  }
 }
 
 function createReadme(destDir: string): void {
