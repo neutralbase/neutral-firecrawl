@@ -1,0 +1,12 @@
+[install]
+# Ignore optional native dependencies that fail to build
+optional = false
+
+[install.scopes]
+# Trust specific packages that need to run install scripts
+"@coinbase" = { trustedDependencies = ["@coinbase/x402"] }
+"@sentry" = { trustedDependencies = ["@sentry/cli"] }
+
+# Map the native module to our shim
+[resolve]
+"@mendable/firecrawl-rs" = "./shims/@mendable/firecrawl-rs"

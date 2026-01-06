@@ -6,7 +6,19 @@ import { robustFetch } from "../../lib/fetch";
 import { z } from "zod";
 import * as Sentry from "@sentry/node";
 import escapeHtml from "escape-html";
-import PdfParse from "pdf-parse";
+
+// pdf-parse has a debug mode that crashes in Bun when imported normally
+// We need to import from the lib directly for Bun, but that path isn't exported for Node.js
+// Solution: dynamic import with fallback
+let PdfParse: typeof import("pdf-parse");
+const isBun = typeof (globalThis as any).Bun !== "undefined";
+if (isBun) {
+  // Bun: import from lib to avoid debug mode crash
+  PdfParse = require("pdf-parse/lib/pdf-parse.js");
+} else {
+  // Node.js: use normal import
+  PdfParse = require("pdf-parse");
+}
 import { downloadFile, fetchFileToBuffer } from "../utils/downloadFile";
 import {
   PDFAntibotError,

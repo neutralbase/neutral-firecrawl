@@ -6,6 +6,7 @@
   "scripts": {
     "start": "tsc && node dist/src/harness.js --start-built",
     "dev": "tsx src/harness.ts --start",
+    "dev:bun": "bun run src/bun-harness.ts",
     "server": "tsc-watch --onSuccess \"node dist/src/index.js\"",
     "server:production": "tsc && node dist/src/index.js",
     "server:production:nobuild": "node dist/src/index.js",
@@ -44,6 +45,7 @@
     "@sentry/core": "^10.28.0",
     "@types/amqplib": "^0.10.7",
     "@types/body-parser": "^1.19.2",
+    "@types/bun": "^1.3.5",
     "@types/cors": "^2.8.13",
     "@types/culori": "^4.0.1",
     "@types/escape-html": "^1.0.4",
@@ -83,7 +85,7 @@
     "@coinbase/x402": "^0.6.6",
     "@dqbd/tiktoken": "^1.0.22",
     "@google-cloud/storage": "^7.16.0",
-    "@mendable/firecrawl-rs": "workspace:*",
+    "@mendable/firecrawl-rs": "file:./shims/@mendable/firecrawl-rs",
     "@openrouter/ai-sdk-provider": "^0.4.5",
     "@sentry/cli": "^2.58.2",
     "@sentry/node": "^10.27.0",
@@ -155,7 +157,6 @@
     },
     "onlyBuiltDependencies": [
       "@coinbase/x402",
-      "@mendable/firecrawl-rs",
       "@sentry-internal/node-cpu-profiler",
       "@sentry/cli",
       "bigint-buffer",
@@ -170,17 +171,20 @@
       "supabase",
       "utf-8-validate",
       "wordpos"
-    ],
-    "overrides": {
-      "brace-expansion@>=2.0.0 <=2.0.1": "2.0.2",
-      "debug": ">=4.4.3",
-      "express@>=4.0.0 <4.22.0": "4.22.0",
-      "jws": "4.0.1",
-      "qs": ">=6.14.1"
-    }
+    ]
   },
   "lint-staged": {
     "*.{js,jsx,ts,tsx,json,css,md}": "prettier --write"
   },
-  "packageManager": "pnpm@10.16.1"
+  "packageManager": "pnpm@10.16.1",
+  "overrides": {
+    "brace-expansion@>=2.0.0 <=2.0.1": "2.0.2",
+    "debug": ">=4.4.3",
+    "express@>=4.0.0 <4.22.0": "4.22.0",
+    "jws": "4.0.1",
+    "qs": ">=6.14.1"
+  },
+  "workspaces": [
+    "native"
+  ]
 }

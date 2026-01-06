@@ -7,7 +7,50 @@ import type { Logger } from "winston";
 import { stat } from "fs/promises";
 import { HTML_TO_MARKDOWN_PATH } from "../natives";
 import { convertHTMLToMarkdownWithHttpService } from "./html-to-markdown-client";
-import { postProcessMarkdown } from "@mendable/firecrawl-rs";
+import { postProcessMarkdown as nativePostProcessMarkdown } from "@mendable/firecrawl-rs";
+
+// Helper functions for markdown post-processing (used as fallback when native module unavailable)
+function processMultiLineLinks(markdownContent: string): string {
+  let insideLinkContent = false;
+  let newMarkdownContent = "";
+  let linkOpenCount = 0;
+  for (let i = 0; i < markdownContent.length; i++) {
+    const char = markdownContent[i];
+
+    if (char == "[") {
+      linkOpenCount++;
+    } else if (char == "]") {
+      linkOpenCount = Math.max(0, linkOpenCount - 1);
+    }
+    insideLinkContent = linkOpenCount > 0;
+
+    if (insideLinkContent && char == "\n") {
+      newMarkdownContent += "\\" + "\n";
+    } else {
+      newMarkdownContent += char;
+    }
+  }
+  return newMarkdownContent;
+}
+
+function removeSkipToContentLinks(markdownContent: string): string {
+  // Remove [Skip to Content](#page) and [Skip to content](#skip)
+  const newMarkdownContent = markdownContent.replace(
+    /\[Skip to Content\]\(#[^\)]*\)/gi,
+    "",
+  );
+  return newMarkdownContent;
+}
+
+// Wrapper for postProcessMarkdown with fallback for when native module is unavailable
+async function postProcessMarkdown(markdown: string): Promise<string> {
+  try {
+    return await nativePostProcessMarkdown(markdown);
+  } catch {
+    // Fallback to JavaScript implementation
+    return removeSkipToContentLinks(processMultiLineLinks(markdown));
+  }
+}
 
 // TODO: add a timeout to the Go parser
 
@@ -147,36 +190,4 @@ export async function parseMarkdown(
     contextLogger.error("Error converting HTML to Markdown", { error });
     return ""; // Optionally return an empty string or handle the error as needed
   }
-}
-
-function processMultiLineLinks(markdownContent: string): string {
-  let insideLinkContent = false;
-  let newMarkdownContent = "";
-  let linkOpenCount = 0;
-  for (let i = 0; i < markdownContent.length; i++) {
-    const char = markdownContent[i];
-
-    if (char == "[") {
-      linkOpenCount++;
-    } else if (char == "]") {
-      linkOpenCount = Math.max(0, linkOpenCount - 1);
-    }
-    insideLinkContent = linkOpenCount > 0;
-
-    if (insideLinkContent && char == "\n") {
-      newMarkdownContent += "\\" + "\n";
-    } else {
-      newMarkdownContent += char;
-    }
-  }
-  return newMarkdownContent;
-}
-
-function removeSkipToContentLinks(markdownContent: string): string {
-  // Remove [Skip to Content](#page) and [Skip to content](#skip)
-  const newMarkdownContent = markdownContent.replace(
-    /\[Skip to Content\]\(#[^\)]*\)/gi,
-    "",
-  );
-  return newMarkdownContent;
 }

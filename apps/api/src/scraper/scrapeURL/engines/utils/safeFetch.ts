@@ -65,10 +65,19 @@ function attachSecurityCheck(agent: undici.Dispatcher) {
 // Dispatcher WITH cookie handling (for scraping - needs cookies for auth flows)
 function makeSecureDispatcher(skipTlsVerification: boolean) {
   const baseAgent = createBaseAgent(skipTlsVerification);
-  const cookieJar = new CookieJar();
-  const agent = baseAgent.compose(cookie({ jar: cookieJar }));
-  attachSecurityCheck(agent);
-  return agent;
+
+  // Check if compose is available (not supported in Bun's undici implementation)
+  if (typeof baseAgent.compose === 'function') {
+    const cookieJar = new CookieJar();
+    const agent = baseAgent.compose(cookie({ jar: cookieJar }));
+    attachSecurityCheck(agent);
+    return agent;
+  }
+
+  // Fallback for Bun: use base agent without cookie handling
+  // Note: Cookie-based auth flows may not work correctly in Bun
+  attachSecurityCheck(baseAgent);
+  return baseAgent;
 }
 
 // Dispatcher WITHOUT cookie handling (for webhooks - avoids empty cookie header bug)

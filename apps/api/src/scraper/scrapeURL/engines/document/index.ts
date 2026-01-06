@@ -6,7 +6,14 @@ import type { Response } from "undici";
 import { DocumentAntibotError, DocumentPrefetchFailed } from "../../error";
 import { readFile, unlink } from "node:fs/promises";
 
-const converter = new DocumentConverter();
+// Lazy-load the converter to avoid instantiation errors when native module is unavailable
+let converter: DocumentConverter | null = null;
+function getConverter(): DocumentConverter {
+  if (!converter) {
+    converter = new DocumentConverter();
+  }
+  return converter;
+}
 
 function getDocumentTypeFromUrl(url: string): DocumentType {
   const urlLower = url.toLowerCase();
@@ -132,7 +139,7 @@ export async function scrapeDocument(meta: Meta): Promise<EngineScrapeResult> {
       getDocumentTypeFromContentType(response.headers.get("content-type")) ??
       getDocumentTypeFromUrl(response.url);
 
-    const html = await converter.convertBufferToHtml(
+    const html = await getConverter().convertBufferToHtml(
       new Uint8Array(buffer),
       documentType,
     );
