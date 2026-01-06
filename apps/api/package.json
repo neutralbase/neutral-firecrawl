@@ -7,6 +7,7 @@
     "start": "tsc && node dist/src/harness.js --start-built",
     "dev": "tsx src/harness.ts --start",
     "dev:bun": "bun run src/bun-harness.ts",
+    "build:desktop": "bun run scripts/build-desktop.ts",
     "server": "tsc-watch --onSuccess \"node dist/src/index.js\"",
     "server:production": "tsc && node dist/src/index.js",
     "server:production:nobuild": "node dist/src/index.js",

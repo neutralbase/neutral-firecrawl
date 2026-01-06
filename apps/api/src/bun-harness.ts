@@ -288,15 +288,53 @@ interface ProcessResult {
   process: Subprocess;
 }
 
+// Detect if we're running from bundled JS or TypeScript source
+// Use process.argv[1] which works in both ESM and CJS contexts
+const SCRIPT_PATH = process.argv[1] || __filename;
+const SCRIPT_DIR = SCRIPT_PATH.substring(0, SCRIPT_PATH.lastIndexOf("/"));
+const IS_BUNDLED = SCRIPT_PATH.endsWith(".js") && !SCRIPT_PATH.includes("node_modules");
+
+// Find the Bun executable - use bundled one if available, otherwise use system bun
+function getBunPath(): string {
+  if (IS_BUNDLED) {
+    // When bundled, check for bun in ../bun/ relative to src/
+    const bundledBunPath = `${SCRIPT_DIR}/../bun/bun`;
+    try {
+      if (Bun.file(bundledBunPath).size > 0) {
+        return bundledBunPath;
+      }
+    } catch {
+      // File doesn't exist, use system bun
+    }
+  }
+  return "bun";
+}
+
+// Resolve file path - use .js extension when bundled
+function resolveFile(file: string): string {
+  if (IS_BUNDLED) {
+    // When bundled, files are in the same directory as the harness
+    // and have .js extension instead of .ts
+    const baseName = file.replace(/^src\//, "").replace(/\.ts$/, ".js");
+    // For nested paths like src/services/worker/nuq-worker.ts -> nuq-worker.js
+    const fileName = baseName.split("/").pop()!;
+    return `${SCRIPT_DIR}/${fileName}`;
+  }
+  return file;
+}
+
 function startBunProcess(
   name: string,
   file: string,
   env: Record<string, string> = {},
 ): ProcessResult {
-  logger.processStart(name, `bun run ${file}`);
+  const bunPath = getBunPath();
+  const resolvedFile = resolveFile(file);
+
+  logger.processStart(name, `${bunPath} run ${resolvedFile}`);
 
   const proc = spawn({
-    cmd: ["bun", "run", file],
+    cmd: [bunPath, "run", resolvedFile],
     env: { ...process.env, ...env },
     stdout: "inherit",
     stderr: "inherit",
