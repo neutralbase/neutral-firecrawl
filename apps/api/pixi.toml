@@ -1,0 +1,51 @@
+# Pixi configuration for Firecrawl Desktop
+# This manages PostgreSQL, RabbitMQ, and Redis as native binaries (no Docker needed)
+
+[workspace]
+name = "firecrawl-desktop"
+version = "1.0.0"
+channels = ["conda-forge"]
+# Note: Windows excluded because RabbitMQ is not available on conda-forge for Windows
+platforms = ["osx-arm64", "osx-64", "linux-64", "linux-aarch64"]
+
+[dependencies]
+postgresql = ">=15,<19"
+rabbitmq-server = ">=3.12,<5"
+redis-server = ">=7,<8"
+
+[tasks]
+# Initialize PostgreSQL data directory
+init-db = { cmd = "initdb -D $PGDATA", env = { PGDATA = ".firecrawl/pgdata" } }
+
+# Start PostgreSQL
+start-postgres = { cmd = "pg_ctl -D $PGDATA -l .firecrawl/postgres.log start", env = { PGDATA = ".firecrawl/pgdata" }, depends-on = ["init-db-if-needed"] }
+
+# Stop PostgreSQL
+stop-postgres = { cmd = "pg_ctl -D $PGDATA stop", env = { PGDATA = ".firecrawl/pgdata" } }
+
+# Start RabbitMQ
+start-rabbitmq = { cmd = "rabbitmq-server -detached" }
+
+# Stop RabbitMQ
+stop-rabbitmq = { cmd = "rabbitmqctl stop" }
+
+# Start Redis
+start-redis = { cmd = "redis-server --daemonize yes --dir .firecrawl --dbfilename redis.rdb --port 6379" }
+
+# Stop Redis
+stop-redis = { cmd = "redis-cli shutdown" }
+
+# Initialize DB only if not already done
+init-db-if-needed = { cmd = "test -d .firecrawl/pgdata || pixi run init-db" }
+
+# Create the firecrawl database
+create-db = { cmd = "createdb firecrawl 2>/dev/null || true", depends-on = ["start-postgres"] }
+
+# Start all services
+start-services = { depends-on = ["start-postgres", "start-rabbitmq", "start-redis", "create-db"] }
+
+# Stop all services
+stop-services = { depends-on = ["stop-postgres", "stop-rabbitmq", "stop-redis"] }
+
+[activation]
+scripts = ["scripts/env-setup.sh"]

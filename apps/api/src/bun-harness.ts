@@ -5,6 +5,9 @@ import * as net from "net";
 const childProcesses = new Set<Subprocess>();
 let shuttingDown = false;
 
+// Check for --skip-docker flag (used when pixi manages PostgreSQL/RabbitMQ/Redis)
+const SKIP_DOCKER = process.argv.includes("--skip-docker");
+
 // Container tracking
 let postgresContainer: string | null = null;
 let rabbitmqContainer: string | null = null;
@@ -440,9 +443,14 @@ async function main() {
   process.on("SIGTERM", gracefulShutdown);
 
   try {
-    // Setup infrastructure
-    await setupPostgres();
-    await setupRabbitMQ();
+    // Setup infrastructure (skip if using pixi-managed services)
+    if (!SKIP_DOCKER) {
+      await setupPostgres();
+      await setupRabbitMQ();
+    } else {
+      logger.info("Skipping Docker setup (--skip-docker flag set)");
+      logger.info("Assuming PostgreSQL, RabbitMQ, and Redis are already running");
+    }
 
     // Start services
     const services = await startServices();

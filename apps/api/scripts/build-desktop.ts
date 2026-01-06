@@ -28,11 +28,14 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 const BUN_VERSION = "1.3.5"; // Update this to match your preferred version
+const PIXI_VERSION = "0.59.0"; // Update this to match your preferred pixi version
 
 interface BuildConfig {
   target: string;
   bunTarget: string;
   bunBinaryName: string;
+  pixiTarget: string;
+  pixiBinaryName: string;
   archiveName: string;
 }
 
@@ -41,30 +44,40 @@ const TARGETS: Record<string, BuildConfig> = {
     target: "darwin-arm64",
     bunTarget: "bun-darwin-aarch64",
     bunBinaryName: "bun",
+    pixiTarget: "pixi-aarch64-apple-darwin",
+    pixiBinaryName: "pixi",
     archiveName: "firecrawl-darwin-arm64",
   },
   "darwin-x64": {
     target: "darwin-x64",
     bunTarget: "bun-darwin-x64",
     bunBinaryName: "bun",
+    pixiTarget: "pixi-x86_64-apple-darwin",
+    pixiBinaryName: "pixi",
     archiveName: "firecrawl-darwin-x64",
   },
   "linux-x64": {
     target: "linux-x64",
     bunTarget: "bun-linux-x64",
     bunBinaryName: "bun",
+    pixiTarget: "pixi-x86_64-unknown-linux-musl",
+    pixiBinaryName: "pixi",
     archiveName: "firecrawl-linux-x64",
   },
   "linux-arm64": {
     target: "linux-arm64",
     bunTarget: "bun-linux-aarch64",
     bunBinaryName: "bun",
+    pixiTarget: "pixi-aarch64-unknown-linux-musl",
+    pixiBinaryName: "pixi",
     archiveName: "firecrawl-linux-arm64",
   },
   "windows-x64": {
     target: "windows-x64",
     bunTarget: "bun-windows-x64",
     bunBinaryName: "bun.exe",
+    pixiTarget: "pixi-x86_64-pc-windows-msvc",
+    pixiBinaryName: "pixi.exe",
     archiveName: "firecrawl-windows-x64",
   },
 };
@@ -179,6 +192,72 @@ async function downloadBun(config: BuildConfig, destDir: string): Promise<string
   return bunPath;
 }
 
+async function downloadPixi(config: BuildConfig, destDir: string): Promise<string> {
+  const pixiDir = path.join(destDir, "pixi");
+  fs.mkdirSync(pixiDir, { recursive: true });
+
+  const pixiPath = path.join(pixiDir, config.pixiBinaryName);
+
+  // Check if Pixi is already downloaded
+  if (fs.existsSync(pixiPath)) {
+    log(`Pixi already exists at ${pixiPath}`);
+    return pixiPath;
+  }
+
+  log(`Downloading Pixi ${PIXI_VERSION} for ${config.target}...`);
+
+  const isWindows = config.target.startsWith("windows");
+  const ext = isWindows ? ".zip" : ".tar.gz";
+  const downloadUrl = `https://github.com/prefix-dev/pixi/releases/download/v${PIXI_VERSION}/${config.pixiTarget}${ext}`;
+  const tempArchive = path.join(destDir, `pixi-temp${ext}`);
+
+  try {
+    await $`curl -L -o ${tempArchive} ${downloadUrl}`.quiet();
+
+    // Extract the archive
+    const extractDir = path.join(destDir, "pixi-extract");
+    fs.mkdirSync(extractDir, { recursive: true });
+
+    if (isWindows) {
+      await $`unzip -o ${tempArchive} -d ${extractDir}`.quiet();
+    } else {
+      await $`tar -xzf ${tempArchive} -C ${extractDir}`.quiet();
+    }
+
+    // Find and move the pixi binary
+    const extractedPixiPath = path.join(extractDir, config.pixiBinaryName);
+    if (fs.existsSync(extractedPixiPath)) {
+      fs.copyFileSync(extractedPixiPath, pixiPath);
+      fs.chmodSync(pixiPath, 0o755);
+    } else {
+      // Sometimes the binary is in a subdirectory
+      const files = fs.readdirSync(extractDir);
+      for (const file of files) {
+        const filePath = path.join(extractDir, file);
+        if (file === config.pixiBinaryName || file.startsWith("pixi")) {
+          const stat = fs.statSync(filePath);
+          if (stat.isFile()) {
+            fs.copyFileSync(filePath, pixiPath);
+            fs.chmodSync(pixiPath, 0o755);
+            break;
+          }
+        }
+      }
+    }
+
+    // Cleanup
+    fs.rmSync(tempArchive, { force: true });
+    fs.rmSync(extractDir, { recursive: true, force: true });
+
+    success(`Downloaded Pixi to ${pixiPath}`);
+  } catch (e) {
+    error(`Failed to download Pixi: ${e}`);
+    throw e;
+  }
+
+  return pixiPath;
+}
+
 async function copySourceFiles(destDir: string): Promise<void> {
   log("Copying source files...");
 
@@ -268,6 +347,28 @@ function createLockfile(destDir: string): void {
   warn("No lockfile found - bun install will be slower on first run");
 }
 
+function copyPixiConfig(destDir: string): void {
+  log("Copying pixi configuration...");
+
+  // Copy pixi.toml
+  if (fs.existsSync("pixi.toml")) {
+    fs.copyFileSync("pixi.toml", path.join(destDir, "pixi.toml"));
+    success("Copied pixi.toml");
+  } else {
+    warn("pixi.toml not found - pixi won't be able to install dependencies");
+  }
+
+  // Copy the env-setup script
+  const scriptsDir = path.join(destDir, "scripts");
+  fs.mkdirSync(scriptsDir, { recursive: true });
+
+  if (fs.existsSync("scripts/env-setup.sh")) {
+    fs.copyFileSync("scripts/env-setup.sh", path.join(scriptsDir, "env-setup.sh"));
+    fs.chmodSync(path.join(scriptsDir, "env-setup.sh"), 0o755);
+    success("Copied scripts/env-setup.sh");
+  }
+}
+
 function createStartupScript(config: BuildConfig, destDir: string): void {
   log("Creating startup scripts...");
 
@@ -286,6 +387,7 @@ SCRIPT_DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
 BUN="./bun/bun"
+PIXI="./pixi/pixi"
 
 # Check if bun is executable
 if [ ! -x "$BUN" ]; then
@@ -293,24 +395,72 @@ if [ ! -x "$BUN" ]; then
     exit 1
 fi
 
+# Check if pixi is executable
+if [ ! -x "$PIXI" ]; then
+    echo "Error: Pixi executable not found or not executable at $PIXI"
+    exit 1
+fi
+
 # Check if node_modules exists, if not run bun install
 if [ ! -d "node_modules" ]; then
-    echo "Installing dependencies (first run)..."
+    echo "Installing Node.js dependencies (first run)..."
     echo "This may take a few minutes..."
     "$BUN" install --frozen-lockfile 2>/dev/null || "$BUN" install
     echo ""
 fi
 
-# Set default environment variables if not already set
-export PORT="\${PORT:-3002}"
-export REDIS_URL="\${REDIS_URL:-redis://localhost:6379}"
+# Create data directory
+mkdir -p .firecrawl
 
+# Check if pixi environment is set up
+if [ ! -d ".pixi" ]; then
+    echo "Installing system dependencies (PostgreSQL, RabbitMQ, Redis)..."
+    echo "This may take a few minutes on first run..."
+    "$PIXI" install
+    echo ""
+fi
+
+# Set environment variables
+export PGDATA="$SCRIPT_DIR/.firecrawl/pgdata"
+export PGHOST="localhost"
+export PGPORT="5432"
+export PGUSER="\$USER"
+export PGDATABASE="firecrawl"
+export NUQ_DATABASE_URL="postgres://\$USER@localhost:5432/firecrawl"
+export NUQ_RABBITMQ_URL="amqp://localhost:5672"
+export REDIS_URL="redis://localhost:6379"
+export PORT="\${PORT:-3002}"
+
+# Initialize PostgreSQL if needed
+if [ ! -d ".firecrawl/pgdata" ]; then
+    echo "Initializing PostgreSQL database..."
+    "$PIXI" run initdb -D .firecrawl/pgdata
+fi
+
+# Start PostgreSQL
+echo "Starting PostgreSQL..."
+"$PIXI" run pg_ctl -D .firecrawl/pgdata -l .firecrawl/postgres.log start 2>/dev/null || true
+sleep 2
+
+# Create database if it doesn't exist
+"$PIXI" run createdb firecrawl 2>/dev/null || true
+
+# Start Redis
+echo "Starting Redis..."
+"$PIXI" run redis-server --daemonize yes --dir .firecrawl --dbfilename redis.rdb --port 6379 2>/dev/null || true
+
+# Start RabbitMQ
+echo "Starting RabbitMQ..."
+"$PIXI" run rabbitmq-server -detached 2>/dev/null || true
+sleep 3
+
+echo ""
 echo "Starting Firecrawl..."
 echo "API will be available at http://localhost:\$PORT"
 echo ""
 
-# Start the harness which manages all services
-exec "$BUN" run src/bun-harness.ts "$@"
+# Start the harness which manages the API and workers
+exec "$BUN" run src/bun-harness.ts --skip-docker "$@"
 `;
 
     const scriptPath = path.join(destDir, "start.sh");
@@ -368,9 +518,12 @@ endlocal
     const stopScript = `#!/bin/bash
 
 # Firecrawl Stop Script
-# Kills all Firecrawl processes and optionally stops Docker containers
+# Stops all Firecrawl services including PostgreSQL, RabbitMQ, and Redis
 
 SCRIPT_DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+
+PIXI="./pixi/pixi"
 
 echo "Stopping Firecrawl..."
 
@@ -383,12 +536,16 @@ pkill -f "nuq-worker" 2>/dev/null || true
 pkill -f "queue-worker" 2>/dev/null || true
 pkill -f "extract-worker" 2>/dev/null || true
 
-# Stop Docker containers if requested
-if [ "$1" = "--docker" ] || [ "$1" = "-d" ]; then
-    echo "Stopping Docker containers..."
-    docker stop firecrawl-postgres firecrawl-rabbitmq 2>/dev/null || true
-    docker rm firecrawl-postgres firecrawl-rabbitmq 2>/dev/null || true
-    echo "Docker containers stopped"
+# Stop pixi-managed services
+if [ -x "$PIXI" ] && [ -d ".pixi" ]; then
+    echo "Stopping PostgreSQL..."
+    "$PIXI" run pg_ctl -D .firecrawl/pgdata stop 2>/dev/null || true
+
+    echo "Stopping Redis..."
+    "$PIXI" run redis-cli shutdown 2>/dev/null || true
+
+    echo "Stopping RabbitMQ..."
+    "$PIXI" run rabbitmqctl stop 2>/dev/null || true
 fi
 
 echo "Firecrawl stopped"
@@ -405,17 +562,26 @@ echo "Firecrawl stopped"
     const stopBatScript = `@echo off
 
 REM Firecrawl Stop Script for Windows
+set SCRIPT_DIR=%~dp0
+cd /d "%SCRIPT_DIR%"
+
+set PIXI=.\\pixi\\pixi.exe
+
 echo Stopping Firecrawl...
 
 REM Kill bun processes
 taskkill /F /IM bun.exe 2>nul
 
-REM Stop Docker containers if --docker flag is passed
-if "%1"=="--docker" (
-    echo Stopping Docker containers...
-    docker stop firecrawl-postgres firecrawl-rabbitmq 2>nul
-    docker rm firecrawl-postgres firecrawl-rabbitmq 2>nul
-    echo Docker containers stopped
+REM Stop pixi-managed services
+if exist ".pixi" (
+    echo Stopping PostgreSQL...
+    "%PIXI%" run pg_ctl -D .firecrawl\\pgdata stop 2>nul
+
+    echo Stopping Redis...
+    "%PIXI%" run redis-cli shutdown 2>nul
+
+    echo Stopping RabbitMQ...
+    "%PIXI%" run rabbitmqctl stop 2>nul
 )
 
 echo Firecrawl stopped
@@ -432,15 +598,14 @@ function createReadme(destDir: string): void {
 
   const readme = `# Firecrawl Desktop Distribution
 
-This is a self-contained distribution of Firecrawl that includes:
+This is a fully self-contained distribution of Firecrawl that includes:
 - Bun runtime (no need to install Bun separately)
+- Pixi package manager (manages PostgreSQL, RabbitMQ, Redis)
 - Firecrawl source code
 - All dependencies (installed on first run)
 
-## Requirements
-
-- Docker or Podman (for PostgreSQL and RabbitMQ containers)
-- Redis (or the harness will warn you)
+**No Docker required!** This distribution uses Pixi to install and manage
+PostgreSQL, RabbitMQ, and Redis as native binaries.
 
 ## Quick Start
 
@@ -456,16 +621,24 @@ start.bat
 
 ## What Happens on First Run
 
-1. Dependencies are installed using the bundled Bun runtime (~2-5 minutes)
-2. PostgreSQL and RabbitMQ containers are started automatically
-3. All Firecrawl services are started
+1. Node.js dependencies are installed using Bun (~1-2 minutes)
+2. System dependencies (PostgreSQL, RabbitMQ, Redis) are installed via Pixi (~2-5 minutes)
+3. PostgreSQL database is initialized
+4. All services are started automatically
+
+## Stopping
+
+Run the stop script or press Ctrl+C:
+
+\`\`\`bash
+./stop.sh
+\`\`\`
+
+This will gracefully stop all Firecrawl services and the database/queue services.
 
 ## Environment Variables
 
 - \`PORT\` - API port (default: 3002)
-- \`REDIS_URL\` - Redis connection URL (default: redis://localhost:6379)
-- \`NUQ_DATABASE_URL\` - PostgreSQL URL (auto-configured if using Docker)
-- \`NUQ_RABBITMQ_URL\` - RabbitMQ URL (auto-configured if using Docker)
 
 ## API Access
 
@@ -473,23 +646,33 @@ Once started, the API is available at:
 - http://localhost:3002 (or your configured PORT)
 - API docs: http://localhost:3002/docs (if enabled)
 
-## Stopping
+## Data Storage
 
-Press Ctrl+C in the terminal. The harness will gracefully shut down all services
-and stop the Docker containers.
+All data is stored in the \`.firecrawl\` directory:
+- \`.firecrawl/pgdata\` - PostgreSQL database files
+- \`.firecrawl/redis.rdb\` - Redis persistence
+- \`.firecrawl/postgres.log\` - PostgreSQL logs
 
 ## Troubleshooting
-
-### "Docker not found"
-Install Docker Desktop or Podman. The harness uses Docker to run PostgreSQL and RabbitMQ.
 
 ### "Port already in use"
 Another process is using port 3002 (or your configured port). Either stop that process
 or set a different PORT environment variable.
 
 ### Dependencies fail to install
-Delete the \`node_modules\` folder and try again. If issues persist, ensure you have
-internet connectivity for downloading packages.
+Delete the \`node_modules\` and \`.pixi\` folders and try again:
+\`\`\`bash
+rm -rf node_modules .pixi
+./start.sh
+\`\`\`
+
+### Database issues
+To reset the database, delete the data directory:
+\`\`\`bash
+./stop.sh
+rm -rf .firecrawl
+./start.sh
+\`\`\`
 `;
 
   fs.writeFileSync(path.join(destDir, "README.md"), readme);
@@ -534,22 +717,28 @@ async function main() {
     // Step 1: Download Bun runtime
     await downloadBun(config, destDir);
 
-    // Step 2: Copy source files (TypeScript, not bundled)
+    // Step 2: Download Pixi package manager
+    await downloadPixi(config, destDir);
+
+    // Step 3: Copy source files (TypeScript, not bundled)
     await copySourceFiles(destDir);
 
-    // Step 3: Create package.json with dependencies
+    // Step 4: Create package.json with dependencies
     createPackageJson(destDir);
 
-    // Step 4: Copy lockfile for faster installs
+    // Step 5: Copy lockfile for faster installs
     createLockfile(destDir);
 
-    // Step 5: Create startup scripts
+    // Step 6: Copy pixi configuration
+    copyPixiConfig(destDir);
+
+    // Step 7: Create startup scripts
     createStartupScript(config, destDir);
 
-    // Step 6: Create README
+    // Step 8: Create README
     createReadme(destDir);
 
-    // Step 7: Create archive
+    // Step 9: Create archive
     const archivePath = await createArchive(config, destDir);
 
     // Show final sizes
