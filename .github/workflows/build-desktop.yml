@@ -40,7 +40,7 @@ jobs:
 
       - name: Install dependencies
         working-directory: apps/api
-        run: bun install --no-save
+        run: bun install --no-save --ignore-scripts
 
       - name: Build desktop distribution
         working-directory: apps/api
