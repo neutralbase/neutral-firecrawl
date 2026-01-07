@@ -15,22 +15,23 @@ on:
 jobs:
   build:
     strategy:
+      fail-fast: false  # Don't cancel other jobs if one fails
       matrix:
         include:
           - os: macos-14  # Apple Silicon
             target: darwin-arm64
-          - os: macos-13  # Intel
+          - os: macos-15  # Intel (macos-13 is retired)
             target: darwin-x64
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             target: linux-x64
-          # - os: ubuntu-latest  # Would need ARM runner
-          #   target: linux-arm64
 
     runs-on: ${{ matrix.os }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # Full clone to avoid git issues
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -39,11 +40,13 @@ jobs:
 
       - name: Install dependencies
         working-directory: apps/api
-        run: bun install
+        run: bun install --no-save
 
       - name: Build desktop distribution
         working-directory: apps/api
-        run: bun run scripts/build-desktop.ts --target ${{ matrix.target }}
+        run: |
+          chmod +x scripts/build-desktop.ts
+          bun run scripts/build-desktop.ts --target ${{ matrix.target }}
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
