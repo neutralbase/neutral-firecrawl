@@ -1,0 +1,101 @@
+name: Build Desktop Distribution
+
+on:
+  push:
+    tags:
+      - 'desktop-v*'  # Triggers on tags like desktop-v1.0.0
+  workflow_dispatch:  # Allow manual trigger
+    inputs:
+      create_release:
+        description: 'Create a GitHub release'
+        required: false
+        default: 'false'
+        type: boolean
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: macos-14  # Apple Silicon
+            target: darwin-arm64
+          - os: macos-13  # Intel
+            target: darwin-x64
+          - os: ubuntu-latest
+            target: linux-x64
+          # - os: ubuntu-latest  # Would need ARM runner
+          #   target: linux-arm64
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        working-directory: apps/api
+        run: bun install
+
+      - name: Build desktop distribution
+        working-directory: apps/api
+        run: bun run scripts/build-desktop.ts --target ${{ matrix.target }}
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: firecrawl-${{ matrix.target }}
+          path: apps/api/dist/desktop/firecrawl-${{ matrix.target }}.zip
+          retention-days: 30
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/desktop-v') || github.event.inputs.create_release == 'true'
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: List artifacts
+        run: find artifacts -type f -name "*.zip"
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name || 'desktop-dev' }}
+          name: Firecrawl Desktop ${{ github.ref_name || 'Development Build' }}
+          draft: false
+          prerelease: ${{ !startsWith(github.ref, 'refs/tags/') }}
+          files: artifacts/**/*.zip
+          body: |
+            ## Firecrawl Desktop Distribution
+
+            Self-contained Firecrawl package with bundled Bun runtime and Pixi package manager.
+
+            **No Docker required!** PostgreSQL, RabbitMQ, and Redis are managed by Pixi.
+
+            ### Downloads
+            - `firecrawl-darwin-arm64.zip` - macOS Apple Silicon (M1/M2/M3)
+            - `firecrawl-darwin-x64.zip` - macOS Intel
+            - `firecrawl-linux-x64.zip` - Linux x64
+
+            ### Quick Start
+            1. Download and extract the zip for your platform
+            2. Run `./start.sh` (macOS/Linux) or `start.bat` (Windows)
+            3. First run will install dependencies (~2-5 minutes)
+            4. API available at http://localhost:3002
+
+            ### Stopping
+            Run `./stop.sh` or press Ctrl+C
+
+            See README.md in the zip for more details.
